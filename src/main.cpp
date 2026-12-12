@@ -55,6 +55,7 @@
 #include "ota_flash.h"
 #include "web_serial.h"
 #include "fototpast_cli.h"
+#include "telegram.h"
 
 // ============================ KONFIGURACE ============================
 
@@ -791,6 +792,36 @@ static void handleSerialLine(String line) {
   if (line == "resume") {
     fototpast_resume();
     Console.println("Planovana okna obnovena");
+    return;
+  }
+
+  if (line.startsWith("tg")) {
+    String rest = line.substring(2);
+    rest.trim();
+    if (rest.startsWith("set ")) {
+      String args = rest.substring(4);
+      int sp = args.indexOf(' ');
+      if (sp <= 0) {
+        Console.println("Pouzij: tg set <token> <chatid>");
+        return;
+      }
+      String tok = args.substring(0, sp);
+      String chat = args.substring(sp + 1);
+      chat.trim();
+      tg_set(tok.c_str(), chat.c_str());
+      return;
+    }
+    if (rest == "send") {
+      Console.println("TG: odesilam...");
+      int n = tg_send_pending();
+      Console.printf("TG: odeslano %d\n", n);
+      return;
+    }
+    if (rest == "status") {
+      Console.printf("TG: %s\n", tg_configured() ? "nastaveno" : "neni nastaveno");
+      return;
+    }
+    Console.println("tg set <token> <chatid> | tg send | tg status");
     return;
   }
 

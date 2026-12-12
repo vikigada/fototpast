@@ -10,6 +10,7 @@
 #include "web_serial.h"
 #include "fototpast_ota_config.h"
 #include "fototpast_cli.h"
+#include "telegram.h"
 
 static const char* OTA_VERSION_URL  = FP_OTA_VERSION_URL;
 static const char* OTA_FIRMWARE_URL = FP_OTA_FIRMWARE_URL;
@@ -27,6 +28,7 @@ static uint8_t network_number;
 static bool gh_check_done = false;
 static bool stop_requested = false;
 static bool ap_mode = false;
+static bool tg_done = false;
 
 static void ota_close();
 static void ota_try_network(uint8_t n);
@@ -64,6 +66,7 @@ void ota_flash_start() {
     window_start = millis();
     network_number = 0;
     gh_check_done = false;
+    tg_done = false;
     stop_requested = false;
 
     ota_try_network(0);
@@ -117,6 +120,11 @@ void ota_flash_loop() {
                 } else if (!ap_mode) {
                     Console.println("OTA: dev build, automatickou kontrolu preskakuji (lze 'ota check')");
                 }
+            }
+
+            if (!tg_done) {
+                tg_done = true;
+                tg_send_pending();
             }
 
             if (stop_requested) {
