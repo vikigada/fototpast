@@ -831,6 +831,11 @@ static void handleSerialLine(String line) {
     return;
   }
 
+  if (line == "version" || line == "ver") {
+    Console.printf("Firmware: %s\n", FW_VERSION);
+    return;
+  }
+
   if (line.startsWith("tg")) {
     String rest = line.substring(2);
     rest.trim();
@@ -870,6 +875,7 @@ static void handleSerialLine(String line) {
     Console.println("  sleep                        vynuti deep sleep");
     Console.println("  wifi list|add|remove|clear|scan");
     Console.println("  ota check | ota stop");
+    Console.println("  version                      verze firmwaru");
     Console.println("  pause <dny>                  pozastavi planovana okna (baterie)");
     Console.println("  resume                       obnovi planovana okna");
     Console.println("  help                         tato napoveda");
