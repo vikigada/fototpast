@@ -43,6 +43,7 @@
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
 #include <esp32-hal-ledc.h>
+#include <esp32-hal-rgb-led.h>
 #include <soc/soc.h>
 #include <soc/rtc_cntl_reg.h>
 #include <soc/rtc.h>
@@ -71,6 +72,9 @@
 #define LIGHT_PWM_CHANNEL    1     // kanal 0 pouziva kamera (XCLK)
 #define LIGHT_ON_PERCENT     100   // 0-100, 100 = plny vykon
 #define LIGHT_WARMUP_MS      400   // nez se svetlo a expozice ustali
+
+// Vestavena RGB LED (WS2812) na Freenove desce - jinak sviti zelena
+#define RGB_LED_PIN          48
 
 // Baterie pres napetovy delic na GPIO3
 #define BATT_PIN             3
@@ -430,6 +434,17 @@ static void setLight(bool on) {
   }
 }
 
+// ============================ RGB LED ===============================
+
+// WS2812 na GPIO48: poslat cernou (zhasnout) a pin drzet dole.
+// Bez toho LED po resetu chytne sum a sviti (casto zelena).
+static void rgbLedOff() {
+  gpio_hold_dis((gpio_num_t)RGB_LED_PIN);
+  neopixelWrite(RGB_LED_PIN, 0, 0, 0);
+  pinMode(RGB_LED_PIN, OUTPUT);
+  digitalWrite(RGB_LED_PIN, LOW);
+}
+
 // ============================ PIR ===================================
 
 static bool pirActive() {
@@ -649,6 +664,11 @@ static void enterDeepSleep(uint32_t seconds) {
   Console.printf("[%lu ms] Spanek: %lu s | cas=%.0f\n",
                 (unsigned long)millis(), (unsigned long)seconds, (double)nowEpoch());
   Serial.flush();
+
+  // zhasnout RGB a podrzet pin dole i behem deep sleepu
+  rgbLedOff();
+  gpio_hold_en((gpio_num_t)RGB_LED_PIN);
+  gpio_deep_sleep_hold_en();
 
   esp_deep_sleep_start();
 
@@ -1006,6 +1026,9 @@ static void proceedAfterWake() {
 
 void setup() {
   bootMs = millis();
+
+  // 0) zhasnout vestavenou RGB LED (WS2812) - jinak sviti zelena
+  rgbLedOff();
 
   // 1) co nejdriv dostat MOSFET do vypnuteho stavu
   pinMode(LIGHT_PIN, OUTPUT);
