@@ -219,10 +219,6 @@ static uint32_t secondsUntilHour(int targetHour) {
   return (uint32_t)diff;
 }
 
-// --- planovana maintenance okna (07:00, 08:00, 15:00, 20:00) ---
-static const int MAINT_HOURS[] = {7, 8, 15, 20};
-static const int MAINT_HOURS_COUNT = 4;
-
 static Preferences pausePrefs;
 static uint32_t pauseUntil = 0;
 
@@ -241,27 +237,9 @@ static bool isMaintenancePaused() {
   return (e > 0 && pauseUntil > 0 && (uint32_t)e < pauseUntil);
 }
 
-// sekundy do nejblizsiho okna (pri pauze jen do 20:00)
+// sekundy do dalsiho okna: den spi do 20:00 (noc), 07:00 je Telegram okno
 static uint32_t secondsUntilNextWindow() {
-  time_t e = nowEpoch();
-  if (e == 0) {
-    return 3600;
-  }
-  struct tm lt;
-  localtime_r(&e, &lt);
-  int nowSec = lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec;
-  if (isMaintenancePaused()) {
-    int d = 20 * 3600 - nowSec;
-    if (d <= 0) d += 24 * 3600;
-    return (uint32_t)d;
-  }
-  int best = 24 * 3600;
-  for (int i = 0; i < MAINT_HOURS_COUNT; i++) {
-    int d = MAINT_HOURS[i] * 3600 - nowSec;
-    if (d <= 0) d += 24 * 3600;
-    if (d < best) best = d;
-  }
-  return (uint32_t)best;
+  return secondsUntilHour(NIGHT_START_HOUR);
 }
 
 void fototpast_pause_days(int days) {
@@ -276,6 +254,22 @@ void fototpast_resume() {
 
 uint32_t fototpast_pause_until() {
   return pauseUntil;
+}
+
+bool fototpast_is_paused() {
+  return isMaintenancePaused();
+}
+
+time_t fototpast_now_epoch() {
+  return nowEpoch();
+}
+
+bool fototpast_is_night() {
+  return isNightNow();
+}
+
+uint32_t fototpast_photo_counter() {
+  return rtcPhotoCounter;
 }
 
 // ============================ KAMERA ================================
@@ -451,6 +445,11 @@ static bool captureOnePhoto() {
       if (written == fb->len) {
         ok = true;
         lastPhotoPath = path;
+        File idx = SD_MMC.open("/photos/list.txt", FILE_APPEND);
+        if (idx) {
+          idx.println(path);
+          idx.close();
+        }
         Console.printf("[%lu ms] Fotka: %s (%u B)\n",
                       (unsigned long)millis(), path, (unsigned)written);
       } else {
@@ -991,8 +990,8 @@ void setup() {
     }
   }
 
-  // OTA + web okno: pri zapnuti vzdy, jinak jen kdyz neni pozastaveno
-  if (powerOn || !isMaintenancePaused()) {
+  // web/OTA okno jen pri zapnuti (na nabijecce lze drzet hodiny)
+  if (powerOn) {
     ota_flash_run_blocking(OTA_WINDOW_MS);
   }
 

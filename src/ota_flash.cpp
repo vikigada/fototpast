@@ -22,6 +22,7 @@ static enum {
 
 static uint32_t window_start;
 static uint32_t last_network_try;
+static uint32_t last_log = 0;
 static uint8_t network_number;
 static bool gh_check_done = false;
 static bool stop_requested = false;
@@ -85,17 +86,19 @@ void ota_flash_loop() {
                 break;
             }
 
-            // zkousej dalsi sit max kazde 4 s (ne kazdou smycku)
-            if (millis() - last_network_try > 4000) {
-                if (status == WL_NO_SSID_AVAIL) {
-                    Console.println("OTA: sit nenalezena (ESP32-S3 umi jen 2,4 GHz, ne 5 GHz)");
+            bool failed = (status == WL_NO_SSID_AVAIL || status == WL_CONNECT_FAILED);
+            uint32_t interval = failed ? 500 : 4000;  // pri selhani zkousej rychle (slaby signal)
+            if (millis() - last_network_try > interval) {
+                if (failed && millis() - last_log > 5000) {
+                    last_log = millis();
+                    Console.println("OTA: sit zatim nenalezena, zkousim znovu...");
                 }
                 uint8_t next = network_number + 1;
                 if (next >= number_of_networks()) next = 0;
                 ota_try_network(next);
             }
 
-            if (millis() - window_start > 16000) {
+            if (millis() - window_start > 25000) {
                 Console.println("OTA: zadna znama sit -> spoustim vlastni AP");
                 startAp();
             }
@@ -162,10 +165,6 @@ void ota_flash_run_blocking(uint32_t maxMs) {
         fototpast_poll_serial();
 
         if (millis() - start > maxMs && !web_serial_client_connected()) {
-            ota_flash_stop();
-            break;
-        }
-        if (millis() - start > OTA_WEB_MAX_MS) {
             ota_flash_stop();
             break;
         }
