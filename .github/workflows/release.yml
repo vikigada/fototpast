@@ -1,0 +1,52 @@
+name: Build & release firmware
+
+# Spusti se pri pushi tagu (napr. v1.0.2), nebo rucne z Actions.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Verze pro rucni build (napr. v1.0.2)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.event.inputs.version || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install -U platformio
+
+      - name: Build firmware
+        run: PLATFORMIO_BUILD_FLAGS="-DFW_VERSION='\"$VERSION\"'" pio run -e fototpast
+
+      - name: Create version.txt
+        run: echo "$VERSION" > version.txt
+
+      - name: Publish release to public repo
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: vikigada/fototpast-release
+          token: ${{ secrets.RELEASE_TOKEN }}
+          tag_name: ${{ env.VERSION }}
+          name: ${{ env.VERSION }}
+          files: |
+            .pio/build/fototpast/firmware.bin
+            version.txt
