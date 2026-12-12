@@ -25,9 +25,11 @@ static uint32_t last_network_try;
 static uint8_t network_number;
 static bool gh_check_done = false;
 static bool stop_requested = false;
+static bool ap_mode = false;
 
 static void ota_close();
 static void ota_try_network(uint8_t n);
+static void startAp();
 
 bool ota_flash_is_running() {
     return state != OTA_CLOSED;
@@ -47,7 +49,8 @@ void ota_flash_start() {
     }
 
     if (number_of_networks() == 0) {
-        Console.println("OTA: zadna ulozena WiFi (wifi add <ssid> <heslo>)");
+        Console.println("OTA: zadna ulozena WiFi -> spoustim vlastni AP");
+        startAp();
         return;
     }
 
@@ -93,20 +96,22 @@ void ota_flash_loop() {
             }
 
             if (millis() - window_start > 16000) {
-                Console.println("OTA: zadna znama sit, zavíram okno");
-                ota_close();
+                Console.println("OTA: zadna znama sit -> spoustim vlastni AP");
+                startAp();
             }
             break;
         }
 
         case OTA_READY: {
-            ArduinoOTA.handle();
+            if (!ap_mode) {
+                ArduinoOTA.handle();
+            }
 
             if (!gh_check_done) {
                 gh_check_done = true;
-                if (strcmp(FW_VERSION, "dev") != 0) {
+                if (!ap_mode && strcmp(FW_VERSION, "dev") != 0) {
                     ota_flash_check();
-                } else {
+                } else if (!ap_mode) {
                     Console.println("OTA: dev build, automatickou kontrolu preskakuji (lze 'ota check')");
                 }
             }
@@ -142,10 +147,6 @@ void ota_flash_extend() {
 }
 
 void ota_flash_run_blocking(uint32_t maxMs) {
-    if (number_of_networks() == 0) {
-        return;
-    }
-
     // kameru inicializuj PRED WiFi - po pripojeni WiFi se esp_camera_init zasekne
     fototpast_ensure_camera();
 
@@ -249,12 +250,26 @@ void ota_flash_check() {
     ESP.restart();
 }
 
+static void startAp() {
+    WiFi.mode(WIFI_AP);
+    delay(100);
+    WiFi.softAP(FP_AP_SSID, FP_AP_PASS);
+    Console.printf("AP \"%s\" heslo \"%s\", IP %s\n",
+                   FP_AP_SSID, FP_AP_PASS, WiFi.softAPIP().toString().c_str());
+    ap_mode = true;
+    state = OTA_READY;
+    window_start = millis();
+    web_serial_start();
+}
+
 static void ota_close() {
     ArduinoOTA.end();
     web_serial_stop();
     WiFi.disconnect(true);
+    WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_OFF);
     state = OTA_CLOSED;
+    ap_mode = false;
     stop_requested = false;
 }
 

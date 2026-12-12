@@ -3,6 +3,10 @@
 // Hostname pro mDNS a ArduinoOTA (http://fototpast.local)
 #define FP_HOSTNAME "fototpast"
 
+// Nouzovy vlastni AP, kdyz domaci WiFi neni dostupna
+#define FP_AP_SSID "Fototpast"
+#define FP_AP_PASS "fototpast"
+
 // GitHub repo s release (owner/repo).
 #define FP_GITHUB_REPO "vikigada/fototpast-release"
 
