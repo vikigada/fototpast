@@ -132,26 +132,23 @@ int tg_send_pending() {
 
     // nacti index fotek
     std::vector<String> paths;
-    File idx = SD_MMC.open("/photos/list.txt", FILE_READ);
-    if (idx) {
-        String all = idx.readString();
-        idx.close();
-        int pos = 0;
-        while (pos < (int)all.length()) {
-            int nl = all.indexOf('\n', pos);
-            if (nl < 0) nl = all.length();
-            String line = all.substring(pos, nl);
-            line.trim();
-            if (line.length() > 8 && line.startsWith("/photos/")) {
-                paths.push_back(line);
-            }
-            pos = nl + 1;
+    String all = fototpast_read_file("/photos/list.txt");
+    int pos = 0;
+    while (pos < (int)all.length()) {
+        int nl = all.indexOf('\n', pos);
+        if (nl < 0) nl = all.length();
+        String line = all.substring(pos, nl);
+        line.trim();
+        if (line.length() > 8 && line.startsWith("/photos/")) {
+            paths.push_back(line);
         }
+        pos = nl + 1;
     }
 
     int total = (int)paths.size();
     if (tgSent > total) tgSent = total;
     int fresh = total - tgSent;
+    Console.printf("TG: index %u B, fotek=%d, tgSent=%d\n", (unsigned)all.length(), total, tgSent);
 
     // ranni report s baterii
     char info[128];

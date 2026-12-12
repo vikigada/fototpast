@@ -25,6 +25,7 @@ bool fototpast_is_night();
 uint32_t fototpast_photo_counter();
 float fototpast_battery_voltage();
 int fototpast_battery_percent();
+String fototpast_read_file(const char *path);
 
 // Synchronizace casu z NTP (po pripojeni WiFi)
 void fototpast_sync_ntp();

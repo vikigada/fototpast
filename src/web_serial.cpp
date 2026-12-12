@@ -133,22 +133,18 @@ static void handleFiles(AsyncWebServerRequest *request) {
 
     std::vector<String> paths;
 
-    // 1) index z /photos/list.txt (plni se pri kazdem foceni)
-    File idx = SD_MMC.open("/photos/list.txt", FILE_READ);
-    if (idx) {
-        String all = idx.readString();
-        idx.close();
-        int pos = 0;
-        while (pos < (int)all.length()) {
-            int nl = all.indexOf('\n', pos);
-            if (nl < 0) nl = all.length();
-            String line = all.substring(pos, nl);
-            line.trim();
-            if (line.length() > 8 && line.startsWith("/photos/")) {
-                paths.push_back(line);
-            }
-            pos = nl + 1;
+    // index z /photos/list.txt (plni se pri kazdem foceni)
+    String all = fototpast_read_file("/photos/list.txt");
+    int pos = 0;
+    while (pos < (int)all.length()) {
+        int nl = all.indexOf('\n', pos);
+        if (nl < 0) nl = all.length();
+        String line = all.substring(pos, nl);
+        line.trim();
+        if (line.length() > 8 && line.startsWith("/photos/")) {
+            paths.push_back(line);
         }
+        pos = nl + 1;
     }
 
     // poznamka: stary fotky (pred zavedenim indexu) v seznamu nejsou

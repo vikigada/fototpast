@@ -75,6 +75,8 @@
 // Baterie pres napetovy delic na GPIO3
 #define BATT_PIN             3
 #define BATT_RATIO           2.0f  // delic 1:1 (R1=R2) -> 2.0; uprav podle zapojeni
+#define BATT_MIN_V           3.3f  // napeti "0 %" (1S Li-ion); pro 2S dej 6.0
+#define BATT_MAX_V           4.2f  // napeti "100 %" (1S Li-ion); pro 2S dej 8.4
 
 // Casovy rezim (mistni cas)
 #define NIGHT_START_HOUR     20    // 20:00
@@ -283,18 +285,24 @@ float fototpast_battery_voltage() {
 
 int fototpast_battery_percent() {
   float v = fototpast_battery_voltage();
-  // 1S Li-ion krivka (3.30 V = 0 %, 4.20 V = 100 %)
-  static const float vs[] = {3.30f, 3.50f, 3.65f, 3.75f, 3.85f, 4.00f, 4.20f};
-  static const int ps[]   = {0,     10,    25,    40,    60,    80,    100};
-  if (v >= vs[6]) return 100;
-  if (v <= vs[0]) return 0;
-  for (int i = 1; i < 7; i++) {
-    if (v <= vs[i]) {
-      float t = (v - vs[i - 1]) / (vs[i] - vs[i - 1]);
-      return ps[i - 1] + (int)(t * (ps[i] - ps[i - 1]));
-    }
+  if (v <= BATT_MIN_V) return 0;
+  if (v >= BATT_MAX_V) return 100;
+  return (int)((v - BATT_MIN_V) * 100.0f / (BATT_MAX_V - BATT_MIN_V));
+}
+
+// Precte cely textovy soubor (readString() na teto SD vraci prazdno).
+String fototpast_read_file(const char *path) {
+  String out;
+  File f = SD_MMC.open(path, FILE_READ);
+  if (!f) return out;
+  uint8_t buf[256];
+  int n;
+  while ((n = f.read(buf, sizeof(buf) - 1)) > 0) {
+    buf[n] = 0;
+    out += (char *)buf;
   }
-  return 100;
+  f.close();
+  return out;
 }
 
 // ============================ KAMERA ================================
@@ -470,10 +478,14 @@ static bool captureOnePhoto() {
       if (written == fb->len) {
         ok = true;
         lastPhotoPath = path;
-        File idx = SD_MMC.open("/photos/list.txt", FILE_APPEND);
-        if (idx) {
-          idx.println(path);
-          idx.close();
+        // zapis do indexu (read+rewrite)
+        String manifest = fototpast_read_file("/photos/list.txt");
+        manifest += path;
+        manifest += "\n";
+        File wf = SD_MMC.open("/photos/list.txt", FILE_WRITE);
+        if (wf) {
+          wf.print(manifest);
+          wf.close();
         }
         Console.printf("[%lu ms] Fotka: %s (%u B)\n",
                       (unsigned long)millis(), path, (unsigned)written);
