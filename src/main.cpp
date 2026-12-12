@@ -168,6 +168,30 @@ static void syncSystemTime() {
   }
 }
 
+// Synchronizace casu z NTP (kdyz jsme pripojeni k WiFi).
+void fototpast_sync_ntp() {
+  Console.println("NTP: synchronizuji cas...");
+  configTzTime(TZ_STRING, "pool.ntp.org", "time.nist.gov");
+  uint32_t start = millis();
+  while (time(nullptr) < 1600000000 && millis() - start < 6000) {
+    delay(100);
+  }
+  time_t t = time(nullptr);
+  if (t > 1600000000) {
+    epochBase = t;
+    epochBaseRtc = rtc_time_get();
+    timeMagic = TIME_MAGIC;
+    syncSystemTime();
+    char buf[64];
+    struct tm lt;
+    localtime_r(&t, &lt);
+    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &lt);
+    Console.printf("NTP OK: %s\n", buf);
+  } else {
+    Console.println("NTP: cas se nepodarilo ziskat");
+  }
+}
+
 static bool isNightNow() {
   time_t e = nowEpoch();
   if (e == 0) {
@@ -813,9 +837,12 @@ void fototpast_poll_serial() {
   pollSerial();
 }
 
-// ============================ REZIMY ================================// Spolecna smycka: bdi a cti PIR primo (digitalni pin s pulldownem).
+// ============================ REZIMY ================================
+
+// Spolecna smycka: bdi a cti PIR primo (digitalni pin s pulldownem).
 // stopWhenDay=true = rano se ukonci a prejde do denniho spanku.
-static void pollPirLoop(bool stopWhenDay) {
+// maxMs>0 = po teto dobe se vrati (pro always-on retry).
+static void pollPirLoop(bool stopWhenDay, uint32_t maxMs = 0) {
   if (!sdReady) {
     sdReady = initSD();
     if (sdReady) {
@@ -832,6 +859,7 @@ static void pollPirLoop(bool stopWhenDay) {
 
   bool lastPir = false;
   uint32_t lastTimeCheck = millis();
+  uint32_t loopStart = millis();
 
   Console.printf("%s: bdim a ctu PIR primo (kamera %s, SD %s)\n",
                 stopWhenDay ? "NOC" : "ALWAYS-ON",
@@ -839,6 +867,10 @@ static void pollPirLoop(bool stopWhenDay) {
 
   while (true) {
     pollSerial();
+
+    if (maxMs > 0 && millis() - loopStart > maxMs) {
+      break;
+    }
 
     // v always-on rezimu: jakmile je cas nastaven, prepni se
     if (!stopWhenDay && epochBase != 0) {
@@ -875,11 +907,15 @@ static void runNightMode() {
 }
 
 // Bez casu: bdi a fot na kazdy PIR, dokud uzivatel nenastavi cas.
+// Kazdych ~10 min zkusi WiFi + NTP, aby cas dostal sam.
 static void runAlwaysOn() {
-  Console.println("ALWAYS-ON: cas neni nastaven. Nastav: settime 2026-12-11 21:30:00");
+  Console.println("ALWAYS-ON: cas neni nastaven. Zkousim NTP kazdych ~10 min.");
   while (true) {
-    pollPirLoop(false);
-    proceedAfterWake();  // cas je nastaven -> nikdy se nevrati
+    ota_flash_run_blocking(OTA_WINDOW_MS);
+    if (epochBase != 0) {
+      proceedAfterWake();  // cas ziskan -> normalni rezim (nikdy se nevrati)
+    }
+    pollPirLoop(false, 600000);  // 10 min PIR, pak znovu NTP
   }
 }
 

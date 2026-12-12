@@ -75,6 +75,7 @@ void ota_flash_loop() {
 
             if (status == WL_CONNECTED) {
                 Console.printf("OTA: pripojeno, IP %s\n", WiFi.localIP().toString().c_str());
+                fototpast_sync_ntp();
                 state = OTA_READY;
                 ArduinoOTA.begin();
                 web_serial_start();

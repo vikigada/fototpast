@@ -19,3 +19,6 @@ bool fototpast_capture(char *out, size_t outLen);
 void fototpast_pause_days(int days);
 void fototpast_resume();
 uint32_t fototpast_pause_until();
+
+// Synchronizace casu z NTP (po pripojeni WiFi)
+void fototpast_sync_ntp();
