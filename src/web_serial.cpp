@@ -13,6 +13,7 @@
 static AsyncWebServer server(80);
 static bool initialized = false;
 static bool running = false;
+static volatile bool user_connected = false;
 
 DualPrint Console;
 
@@ -52,6 +53,12 @@ static const char CONTROL_HTML[] =
     "<a class=\"btn\" href=\"/files\">Fotky na SD</a>"
     "<a class=\"btn\" href=\"/webserial\">Web serial</a>"
     "<button class=\"danger\" onclick=\"wifiOff()\">Vypnout WiFi</button>"
+    "</div><div class=\"row\" style=\"margin-top:10px\">"
+    "<span style=\"align-self:center;color:#9ad\">Planovana okna:</span>"
+    "<button onclick=\"pause(7)\">Pozastavit 7 dni</button>"
+    "<button onclick=\"pause(14)\">14 dni</button>"
+    "<button onclick=\"pause(30)\">30 dni</button>"
+    "<button onclick=\"resume()\">Obnovit</button>"
     "</div><div id=\"msg\">Pripraveno.</div><img id=\"preview\"></div>"
     "<div class=\"card\"><b>Prehled prikazu (web serial i USB)</b><pre>"
     "time                          zobrazi cas a rezim\n"
@@ -85,14 +92,18 @@ static const char CONTROL_HTML[] =
     "const tick=()=>{img.src='/jpg?t='+Date.now();};tick();timer=setInterval(tick,800);"
     "b.textContent='Zastavit nahled';msg('Nahled bezi, IR zapnuto.');}"
     "async function wifiOff(){msg('Vypinam WiFi...');try{await fetch('/wifi-off');}catch(x){}msg('WiFi vypnuto, deska pokracuje.');}"
+    "async function pause(d){try{await fetch('/pause?days='+d);msg('Planovana okna pozastavena na '+d+' dni.');}catch(x){msg('Chyba: '+x);}}"
+    "async function resume(){try{await fetch('/resume');msg('Planovana okna obnovena.');}catch(x){msg('Chyba: '+x);}}"
     "</script></body></html>";
 
 static void handleRoot(AsyncWebServerRequest *request) {
+    user_connected = true;
     ota_flash_extend();
     request->send(200, "text/html; charset=utf-8", CONTROL_HTML);
 }
 
 static void handleSetTime(AsyncWebServerRequest *request) {
+    user_connected = true;
     ota_flash_extend();
     if (!request->hasParam("epoch")) {
         request->send(400, "text/plain; charset=utf-8", "chybi epoch");
@@ -104,6 +115,7 @@ static void handleSetTime(AsyncWebServerRequest *request) {
 }
 
 static void handleLight(AsyncWebServerRequest *request) {
+    user_connected = true;
     ota_flash_extend();
     bool on = request->hasParam("on") && request->getParam("on")->value() == "1";
     fototpast_set_light(on);
@@ -111,6 +123,7 @@ static void handleLight(AsyncWebServerRequest *request) {
 }
 
 static void handleCapture(AsyncWebServerRequest *request) {
+    user_connected = true;
     ota_flash_extend();
     fototpast_set_light(true);
     delay(450);  // IR + expozice
@@ -131,6 +144,7 @@ static void handleCapture(AsyncWebServerRequest *request) {
 }
 
 static void handleJpg(AsyncWebServerRequest *request) {
+    user_connected = true;
     ota_flash_extend();
     if (!fototpast_camera_ready()) {
         request->send(503, "text/plain; charset=utf-8", "kamera neni pripravena");
@@ -161,6 +175,7 @@ static void handleJpg(AsyncWebServerRequest *request) {
 }
 
 static void handleDownload(AsyncWebServerRequest *request) {
+    user_connected = true;
     ota_flash_extend();
     if (!request->hasParam("f")) {
         request->send(400, "text/plain; charset=utf-8", "chybi f");
@@ -184,6 +199,7 @@ static void handleDownload(AsyncWebServerRequest *request) {
 }
 
 static void handleFiles(AsyncWebServerRequest *request) {
+    user_connected = true;
     ota_flash_extend();
 
     std::vector<String> names;
@@ -241,6 +257,24 @@ static void handleWifiOff(AsyncWebServerRequest *request) {
     ota_flash_request_stop();
 }
 
+static void handlePause(AsyncWebServerRequest *request) {
+    user_connected = true;
+    ota_flash_extend();
+    int days = 7;
+    if (request->hasParam("days")) {
+        days = request->getParam("days")->value().toInt();
+    }
+    fototpast_pause_days(days);
+    request->send(200, "text/plain; charset=utf-8", "OK");
+}
+
+static void handleResume(AsyncWebServerRequest *request) {
+    user_connected = true;
+    ota_flash_extend();
+    fototpast_resume();
+    request->send(200, "text/plain; charset=utf-8", "OK");
+}
+
 // ------------------------- start / stop -------------------------
 
 void web_serial_start() {
@@ -265,6 +299,8 @@ void web_serial_start() {
         server.on("/download", HTTP_GET, handleDownload);
         server.on("/files", HTTP_GET, handleFiles);
         server.on("/wifi-off", HTTP_GET, handleWifiOff);
+        server.on("/pause", HTTP_GET, handlePause);
+        server.on("/resume", HTTP_GET, handleResume);
         initialized = true;
     }
 
@@ -283,7 +319,7 @@ void web_serial_stop() {
 }
 
 bool web_serial_client_connected() {
-    return running && WebSerial.getConnectionCount() > 0;
+    return running && (WebSerial.getConnectionCount() > 0 || user_connected);
 }
 
 void web_serial_loop() {

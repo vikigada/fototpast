@@ -18,4 +18,4 @@
 #define OTA_WINDOW_MS 120000
 
 // Strop, dokud je pripojeny web-serial klient (ms).
-#define OTA_WEB_MAX_MS (10UL * 60UL * 1000UL)
+#define OTA_WEB_MAX_MS (60UL * 60UL * 1000UL)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <time.h>
+#include <stdint.h>
 #include <stddef.h>
 
 // Prikazy z USB serialu i z web serialu.
@@ -13,3 +14,8 @@ void fototpast_set_light(bool on);
 bool fototpast_ensure_camera();
 bool fototpast_camera_ready();
 bool fototpast_capture(char *out, size_t outLen);
+
+// Pozastaveni planovanych okna (baterie)
+void fototpast_pause_days(int days);
+void fototpast_resume();
+uint32_t fototpast_pause_until();

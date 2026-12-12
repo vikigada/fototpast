@@ -35,6 +35,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <Preferences.h>
 #include <SD_MMC.h>
 #include <FS.h>
 #include <esp_camera.h>
@@ -192,6 +193,65 @@ static uint32_t secondsUntilHour(int targetHour) {
     diff += 24 * 3600;
   }
   return (uint32_t)diff;
+}
+
+// --- planovana maintenance okna (07:00, 08:00, 15:00, 20:00) ---
+static const int MAINT_HOURS[] = {7, 8, 15, 20};
+static const int MAINT_HOURS_COUNT = 4;
+
+static Preferences pausePrefs;
+static uint32_t pauseUntil = 0;
+
+static void loadPause() {
+  pausePrefs.begin("cfg", false);
+  pauseUntil = pausePrefs.getULong("pauseUntil", 0);
+}
+
+static void savePause(uint32_t v) {
+  pauseUntil = v;
+  pausePrefs.putULong("pauseUntil", v);
+}
+
+static bool isMaintenancePaused() {
+  time_t e = nowEpoch();
+  return (e > 0 && pauseUntil > 0 && (uint32_t)e < pauseUntil);
+}
+
+// sekundy do nejblizsiho okna (pri pauze jen do 20:00)
+static uint32_t secondsUntilNextWindow() {
+  time_t e = nowEpoch();
+  if (e == 0) {
+    return 3600;
+  }
+  struct tm lt;
+  localtime_r(&e, &lt);
+  int nowSec = lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec;
+  if (isMaintenancePaused()) {
+    int d = 20 * 3600 - nowSec;
+    if (d <= 0) d += 24 * 3600;
+    return (uint32_t)d;
+  }
+  int best = 24 * 3600;
+  for (int i = 0; i < MAINT_HOURS_COUNT; i++) {
+    int d = MAINT_HOURS[i] * 3600 - nowSec;
+    if (d <= 0) d += 24 * 3600;
+    if (d < best) best = d;
+  }
+  return (uint32_t)best;
+}
+
+void fototpast_pause_days(int days) {
+  time_t e = nowEpoch();
+  if (e <= 0 || days <= 0) return;
+  savePause((uint32_t)e + (uint32_t)days * 86400u);
+}
+
+void fototpast_resume() {
+  savePause(0);
+}
+
+uint32_t fototpast_pause_until() {
+  return pauseUntil;
 }
 
 // ============================ KAMERA ================================
@@ -695,6 +755,22 @@ static void handleSerialLine(String line) {
     return;
   }
 
+  if (line.startsWith("pause")) {
+    String rest = line.substring(5);
+    rest.trim();
+    int d = rest.toInt();
+    if (d <= 0) d = 7;
+    fototpast_pause_days(d);
+    Console.printf("Planovana okna pozastavena na %d dni (setri baterii)\n", d);
+    return;
+  }
+
+  if (line == "resume") {
+    fototpast_resume();
+    Console.println("Planovana okna obnovena");
+    return;
+  }
+
   if (line == "help") {
     Console.println("Prikazy:");
     Console.println("  settime 2026-12-11 21:30:00  nastavi mistni cas");
@@ -702,6 +778,10 @@ static void handleSerialLine(String line) {
     Console.println("  t                            testovaci foceni");
     Console.println("  l                            prepne svetlo");
     Console.println("  sleep                        vynuti deep sleep");
+    Console.println("  wifi list|add|remove|clear|scan");
+    Console.println("  ota check | ota stop");
+    Console.println("  pause <dny>                  pozastavi planovana okna (baterie)");
+    Console.println("  resume                       obnovi planovana okna");
     Console.println("  help                         tato napoveda");
     return;
   }
@@ -785,10 +865,13 @@ static void pollPirLoop(bool stopWhenDay) {
   }
 }
 
-// Noc: bdi, rano prejdi do denniho spanku.
+// Noc: bdi, rano (07:00) otevri okno a prejdi do denniho spanku.
 static void runNightMode() {
   pollPirLoop(true);
-  enterDeepSleep(secondsUntilHour(NIGHT_START_HOUR));
+  if (!isMaintenancePaused()) {
+    ota_flash_run_blocking(OTA_WINDOW_MS);
+  }
+  enterDeepSleep(secondsUntilNextWindow());
 }
 
 // Bez casu: bdi a fot na kazdy PIR, dokud uzivatel nenastavi cas.
@@ -807,7 +890,7 @@ static void proceedAfterWake() {
   if (isNightNow()) {
     runNightMode();
   } else {
-    enterDeepSleep(secondsUntilHour(NIGHT_START_HOUR));
+    enterDeepSleep(secondsUntilNextWindow());
   }
 }
 
@@ -856,9 +939,12 @@ void setup() {
   syncSystemTime();
 
   load_networks();
+  loadPause();
   ota_flash_begin();
 
-  if (cause == ESP_SLEEP_WAKEUP_UNDEFINED) {
+  bool powerOn = (cause == ESP_SLEEP_WAKEUP_UNDEFINED);
+
+  if (powerOn) {
     // zapnuti / reset -> boot okno pro seriove prikazy
     Console.printf("Boot okno %lu s - prikazy: settime ... | wifi add <ssid> <heslo> | ota check | help\n",
                   (unsigned long)(BOOT_WINDOW_MS / 1000));
@@ -869,8 +955,10 @@ void setup() {
     }
   }
 
-  // OTA + web serial okno (jen kdyz je ulozena WiFi)
-  ota_flash_run_blocking(OTA_WINDOW_MS);
+  // OTA + web okno: pri zapnuti vzdy, jinak jen kdyz neni pozastaveno
+  if (powerOn || !isMaintenancePaused()) {
+    ota_flash_run_blocking(OTA_WINDOW_MS);
+  }
 
   proceedAfterWake();
 
