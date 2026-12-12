@@ -37,18 +37,51 @@ void tg_set(const char *token, const char *chat) {
     Console.printf("TG: nastaveno (chat %s)\n", tgChat.c_str());
 }
 
+static String tgLastErr;
+
 static bool tg_read_status(WiFiClientSecure &client) {
     String status;
     uint32_t start = millis();
     while (millis() - start < 30000) {
         if (client.available()) {
             status = client.readStringUntil('\n');
+            status.trim();
             break;
         }
         delay(10);
     }
+    if (status.length() == 0) {
+        tgLastErr = "timeout";
+        return false;
+    }
     bool ok = status.indexOf(" 200") >= 0;
+    if (!ok) {
+        // precti kus tela odpovedi (Telegram vraci chybu v JSONu)
+        String body;
+        uint32_t s2 = millis();
+        while (millis() - s2 < 1500 && body.length() < 200) {
+            while (client.available() && body.length() < 200) body += (char)client.read();
+            delay(10);
+        }
+        tgLastErr = status + " " + body;
+    }
     return ok;
+}
+
+static String url_encode(const String &s) {
+    String o;
+    char buf[4];
+    for (size_t i = 0; i < s.length(); i++) {
+        char c = s[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~') {
+            o += c;
+        } else {
+            snprintf(buf, sizeof(buf), "%%%02X", (unsigned char)c);
+            o += buf;
+        }
+    }
+    return o;
 }
 
 static bool tg_send_message(const String &text) {
@@ -58,9 +91,7 @@ static bool tg_send_message(const String &text) {
     if (!client.connect("api.telegram.org", 443)) {
         return false;
     }
-    String enc = text;
-    enc.replace(" ", "+");
-    enc.replace("\n", "%0A");
+    String enc = url_encode(text);
     String body = "chat_id=" + tgChat + "&text=" + enc;
 
     client.print(String("POST /bot") + tgToken + "/sendMessage HTTP/1.1\r\n");
@@ -69,6 +100,7 @@ static bool tg_send_message(const String &text) {
     client.print("Content-Length: " + String(body.length()) + "\r\n");
     client.print("Connection: close\r\n\r\n");
     client.print(body);
+    client.flush();
 
     bool ok = tg_read_status(client);
     client.stop();
@@ -78,23 +110,15 @@ static bool tg_send_message(const String &text) {
 
 static bool tg_send_photo(const String &path) {
     File f = SD_MMC.open(path, FILE_READ);
-    if (!f) return false;
+    if (!f) { tgLastErr = "open"; return false; }
     size_t flen = f.size();
     if (flen == 0) {
         f.close();
+        tgLastErr = "prazdny";
         return false;
     }
 
-    WiFiClientSecure client;
-    client.setInsecure();
-    client.setTimeout(30);
-    if (!client.connect("api.telegram.org", 443)) {
-        f.close();
-        Console.println("TG: connect selhal");
-        return false;
-    }
-
-    String boundary = "----FP" + String((unsigned)millis());
+    String boundary = "----FP" + String((unsigned)(millis() % 100000UL));
     String head = "--" + boundary + "\r\n";
     head += "Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + tgChat + "\r\n";
     head += "--" + boundary + "\r\n";
@@ -103,24 +127,50 @@ static bool tg_send_photo(const String &path) {
     String tail = "\r\n--" + boundary + "--\r\n";
     size_t total = head.length() + flen + tail.length();
 
+    // cela fotka do RAM (PSRAM) a poslat jednim zapisem
+    uint8_t *body = (uint8_t *)ps_malloc(total);
+    if (!body) body = (uint8_t *)malloc(total);
+    if (!body) {
+        f.close();
+        Console.println("TG: malo pameti na fotku");
+        tgLastErr = "mem";
+        return false;
+    }
+    memcpy(body, head.c_str(), head.length());
+    size_t rd = f.read(body + head.length(), flen);
+    f.close();
+    if (rd != flen) {
+        Console.printf("TG: SD read %u/%u\n", (unsigned)rd, (unsigned)flen);
+        tgLastErr = "sd " + String((unsigned)rd) + "/" + String((unsigned)flen);
+        free(body);
+        return false;
+    }
+    memcpy(body + head.length() + flen, tail.c_str(), tail.length());
+
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(30);
+    if (!client.connect("api.telegram.org", 443)) {
+        free(body);
+        Console.println("TG: connect selhal");
+        tgLastErr = "connect";
+        return false;
+    }
+
     client.print(String("POST /bot") + tgToken + "/sendPhoto HTTP/1.1\r\n");
     client.print("Host: api.telegram.org\r\n");
     client.print("Content-Type: multipart/form-data; boundary=" + boundary + "\r\n");
     client.print("Content-Length: " + String((unsigned)total) + "\r\n");
     client.print("Connection: close\r\n\r\n");
-    client.print(head);
-
-    uint8_t buf[1024];
-    while (f.available()) {
-        size_t n = f.read(buf, sizeof(buf));
-        if (n) client.write(buf, n);
-    }
-    f.close();
-    client.print(tail);
+    size_t wr = client.write(body, total);
+    free(body);
+    client.flush();   // dotlacit vsechna TLS data na server
 
     bool ok = tg_read_status(client);
     client.stop();
-    Console.printf("TG: %s -> %s\n", path.c_str(), ok ? "OK" : "FAIL");
+    if (!ok) tgLastErr += " (wr " + String((unsigned)wr) + "/" + String((unsigned)total) + ")";
+    Console.printf("TG: %s -> %s (zapsano %u/%u)\n", path.c_str(), ok ? "OK" : "FAIL",
+                   (unsigned)wr, (unsigned)total);
     return ok;
 }
 
@@ -152,6 +202,7 @@ int tg_send_pending() {
 
     int sent = 0;
     int i = tgSent;
+    tgLastErr = "";
     for (; i < total && sent < 30; i++) {
         bool ok = false;
         for (int attempt = 0; attempt < 3 && !ok; attempt++) {
@@ -168,9 +219,15 @@ int tg_send_pending() {
     }
 
     // report az po fotkach (fotky dostanou cerstve TLS spojeni)
-    char info[128];
-    snprintf(info, sizeof(info), "Fototpast: %.2f V (%d %%), fotek: %d, odeslano: %d",
-             (double)fototpast_battery_voltage(), fototpast_battery_percent(), fresh, sent);
+    char info[192];
+    if (sent == fresh || sent > 0) {
+        snprintf(info, sizeof(info), "Fototpast: %.2f V (%d %%), fotek: %d, odeslano: %d",
+                 (double)fototpast_battery_voltage(), fototpast_battery_percent(), fresh, sent);
+    } else {
+        snprintf(info, sizeof(info), "Fototpast: %.2f V (%d %%), fotek: %d, odeslano: 0, chyba: %s",
+                 (double)fototpast_battery_voltage(), fototpast_battery_percent(), fresh,
+                 tgLastErr.c_str());
+    }
     tg_send_message(String(info));
 
     // prepsat index jen na neodeslane (odeslane uz jsou smazane)
