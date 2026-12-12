@@ -201,28 +201,50 @@ int tg_send_pending() {
     Console.printf("TG: index %u B, fotek=%d, tgSent=%d\n", (unsigned)all.length(), total, tgSent);
 
     int sent = 0;
-    int i = tgSent;
+    int skipped = 0;
+    std::vector<String> remaining;
     tgLastErr = "";
-    for (; i < total && sent < 30; i++) {
+    int k = tgSent;
+    bool stop = false;
+    while (k < total && sent < 30 && !stop) {
+        String p = paths[k];
+        if (!SD_MMC.exists(p)) {
+            // v indexu je fotka, ktera na SD uz neni -> zahodit, at neblokuje frontu
+            Console.printf("TG: chybi %s, preskakuji\n", p.c_str());
+            skipped++;
+            k++;
+            continue;
+        }
         bool ok = false;
         for (int attempt = 0; attempt < 3 && !ok; attempt++) {
-            ok = tg_send_photo(paths[i]);
+            ok = tg_send_photo(p);
             if (!ok) delay(800);
         }
         if (ok) {
-            SD_MMC.remove(paths[i]);   // po uspesnem odeslani smazat ze SD
+            SD_MMC.remove(p);   // po uspesnem odeslani smazat ze SD
             sent++;
+        } else if (tgLastErr.startsWith("open") || tgLastErr.startsWith("sd ") || tgLastErr == "prazdny") {
+            // soubor nejde precist (poskozena karta) -> zahodit a jit dal
+            Console.printf("TG: %s poskozena (%s), preskakuji\n", p.c_str(), tgLastErr.c_str());
+            skipped++;
         } else {
-            break;
+            // sit/pamet -> nechat na priste a zbytek nemazat
+            remaining.push_back(p);
+            stop = true;
         }
         delay(1000);
+        k++;
+    }
+    while (k < total) {
+        remaining.push_back(paths[k]);
+        k++;
     }
 
     // report az po fotkach (fotky dostanou cerstve TLS spojeni)
     char info[192];
-    if (sent == fresh || sent > 0) {
-        snprintf(info, sizeof(info), "Fototpast: %.2f V (%d %%), fotek: %d, odeslano: %d",
-                 (double)fototpast_battery_voltage(), fototpast_battery_percent(), fresh, sent);
+    if (sent > 0 || skipped > 0) {
+        snprintf(info, sizeof(info), "Fototpast: %.2f V (%d %%), fotek: %d, odeslano: %d, preskoceno: %d",
+                 (double)fototpast_battery_voltage(), fototpast_battery_percent(), fresh, sent, skipped);
     } else {
         snprintf(info, sizeof(info), "Fototpast: %.2f V (%d %%), fotek: %d, odeslano: 0, chyba: %s",
                  (double)fototpast_battery_voltage(), fototpast_battery_percent(), fresh,
@@ -230,17 +252,17 @@ int tg_send_pending() {
     }
     tg_send_message(String(info));
 
-    // prepsat index jen na neodeslane (odeslane uz jsou smazane)
+    // prepsat index jen na to, co zbyva
     File out = SD_MMC.open("/photos/list.txt", FILE_WRITE);
     if (out) {
-        for (int k = i; k < total; k++) {
-            out.println(paths[k]);
+        for (size_t m = 0; m < remaining.size(); m++) {
+            out.println(remaining[m]);
         }
         out.close();
     }
     tgSent = 0;
     tgPrefs.putInt("sent", 0);
 
-    Console.printf("TG: odeslano %d, zbyva %d\n", sent, total - i);
+    Console.printf("TG: odeslano %d, preskoceno %d, zbyva %d\n", sent, skipped, (int)remaining.size());
     return sent;
 }
