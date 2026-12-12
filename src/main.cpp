@@ -973,7 +973,7 @@ static void pollPirLoop(bool stopWhenDay, uint32_t maxMs = 0) {
 static void runNightMode() {
   pollPirLoop(true);
   if (!isMaintenancePaused()) {
-    ota_flash_run_blocking(OTA_WINDOW_MS);
+    ota_flash_run_blocking(OTA_WINDOW_MS, false);
   }
   enterDeepSleep(secondsUntilNextWindow());
 }
@@ -983,7 +983,7 @@ static void runNightMode() {
 static void runAlwaysOn() {
   Console.println("ALWAYS-ON: cas neni nastaven. Zkousim NTP kazdych ~10 min.");
   while (true) {
-    ota_flash_run_blocking(OTA_WINDOW_MS);
+    ota_flash_run_blocking(OTA_WINDOW_MS, false);
     if (epochBase != 0) {
       proceedAfterWake();  // cas ziskan -> normalni rezim (nikdy se nevrati)
     }
@@ -1066,9 +1066,9 @@ void setup() {
     }
   }
 
-  // web/OTA okno jen pri zapnuti (na nabijecce lze drzet hodiny)
+  // web/OTA okno jen pri zapnuti, drzi se do "Vypnout WiFi" (na nabijecce)
   if (powerOn) {
-    ota_flash_run_blocking(OTA_WINDOW_MS);
+    ota_flash_run_blocking(OTA_WINDOW_MS, true);
   }
 
   proceedAfterWake();

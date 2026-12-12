@@ -29,6 +29,7 @@ static bool gh_check_done = false;
 static bool stop_requested = false;
 static bool ap_mode = false;
 static bool tg_done = false;
+static bool hold_open = false;
 
 static void ota_close();
 static void ota_try_network(uint8_t n);
@@ -133,7 +134,7 @@ void ota_flash_loop() {
                 break;
             }
 
-            if (millis() - window_start > OTA_WINDOW_MS && !web_serial_client_connected()) {
+            if (!hold_open && millis() - window_start > OTA_WINDOW_MS && !web_serial_client_connected()) {
                 Console.println("OTA: okno vyprselo, zavíram");
                 ota_close();
             }
@@ -157,12 +158,14 @@ void ota_flash_extend() {
     }
 }
 
-void ota_flash_run_blocking(uint32_t maxMs) {
+void ota_flash_run_blocking(uint32_t maxMs, bool hold) {
+    hold_open = hold;
     // kameru inicializuj PRED WiFi - po pripojeni WiFi se esp_camera_init zasekne
     fototpast_ensure_camera();
 
     ota_flash_start();
     if (state == OTA_CLOSED) {
+        hold_open = false;
         return;
     }
 
@@ -172,12 +175,13 @@ void ota_flash_run_blocking(uint32_t maxMs) {
         web_serial_loop();
         fototpast_poll_serial();
 
-        if (millis() - start > maxMs && !web_serial_client_connected()) {
+        if (!hold_open && millis() - start > maxMs && !web_serial_client_connected()) {
             ota_flash_stop();
             break;
         }
         delay(10);
     }
+    hold_open = false;
 }
 
 void ota_flash_check() {
