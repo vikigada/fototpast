@@ -55,6 +55,7 @@ static void handleRoot(AsyncWebServerRequest *request) {
     h += "<h2>Fototpast</h2>";
     h += "<p>Cas: <b>" + cas + "</b> (" + rezim + ")<br>Pauza oken: <b>" + pauza + "</b></p>";
     h += "<button onclick=\"st()\">Nastavit cas</button>";
+    h += "<button onclick=\"cap()\">Vyfotit (IR)</button>";
     h += "<button onclick=\"pa(7)\">Pauza 7 dni</button>";
     h += "<button onclick=\"pa(30)\">Pauza 30 dni</button>";
     h += "<button onclick=\"re()\">Obnovit okna</button><br>";
@@ -63,11 +64,38 @@ static void handleRoot(AsyncWebServerRequest *request) {
     h += "<div id=\"m\"></div><script>";
     h += "const m=t=>document.getElementById('m').textContent=t;";
     h += "async function st(){await fetch('/settime?epoch='+Math.floor(Date.now()/1000));m('Cas nastaven');}";
+    h += "async function cap(){m('Fotim s IR...');try{const r=await fetch('/capture');const j=await r.json();if(j.ok){m('Fotka: '+j.path);window.open('/download?f='+encodeURIComponent(j.path),'_blank');}else m('Chyba: '+(j.error||'foto selhalo'));}catch(e){m('Chyba: '+e);}}";
     h += "async function pa(d){await fetch('/pause?days='+d);m('Okna pozastavena na '+d+' dni');}";
     h += "async function re(){await fetch('/resume');m('Okna obnovena');}";
     h += "async function wo(){m('Vypinam WiFi...');try{await fetch('/wifi-off')}catch(e){}m('WiFi vypnuto');}";
     h += "</script></body></html>";
     request->send(200, "text/html; charset=utf-8", h);
+}
+
+static void handleCapture(AsyncWebServerRequest *request) {
+    user_connected = true;
+    ota_flash_extend();
+    if (!fototpast_camera_ready()) {
+        request->send(503, "application/json", "{\"ok\":false,\"error\":\"kamera neni pripravena\"}");
+        return;
+    }
+
+    fototpast_set_light(true);
+    delay(450);  // IR + expozice
+
+    char path[96];
+    bool ok = fototpast_capture(path, sizeof(path));
+
+    fototpast_set_light(false);
+
+    if (!ok) {
+        request->send(500, "application/json", "{\"ok\":false,\"error\":\"foto selhalo\"}");
+        return;
+    }
+    String json = "{\"ok\":true,\"path\":\"";
+    json += path;
+    json += "\"}";
+    request->send(200, "application/json", json);
 }
 
 static void handleSetTime(AsyncWebServerRequest *request) {
@@ -189,6 +217,7 @@ void web_serial_start() {
         });
 
         server.on("/", HTTP_GET, handleRoot);
+        server.on("/capture", HTTP_GET, handleCapture);
         server.on("/settime", HTTP_GET, handleSetTime);
         server.on("/pause", HTTP_GET, handlePause);
         server.on("/resume", HTTP_GET, handleResume);
