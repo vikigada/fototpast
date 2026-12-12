@@ -150,23 +150,28 @@ int tg_send_pending() {
     int fresh = total - tgSent;
     Console.printf("TG: index %u B, fotek=%d, tgSent=%d\n", (unsigned)all.length(), total, tgSent);
 
-    // ranni report s baterii
-    char info[128];
-    snprintf(info, sizeof(info), "Fototpast: baterie %.2f V (%d %%), novych fotek: %d",
-             (double)fototpast_battery_voltage(), fototpast_battery_percent(), fresh);
-    tg_send_message(String(info));
-
     int sent = 0;
     int i = tgSent;
     for (; i < total && sent < 30; i++) {
-        if (tg_send_photo(paths[i])) {
+        bool ok = false;
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            ok = tg_send_photo(paths[i]);
+            if (!ok) delay(800);
+        }
+        if (ok) {
             SD_MMC.remove(paths[i]);   // po uspesnem odeslani smazat ze SD
             sent++;
         } else {
             break;
         }
-        delay(200);
+        delay(1000);
     }
+
+    // report az po fotkach (fotky dostanou cerstve TLS spojeni)
+    char info[128];
+    snprintf(info, sizeof(info), "Fototpast: %.2f V (%d %%), fotek: %d, odeslano: %d",
+             (double)fototpast_battery_voltage(), fototpast_battery_percent(), fresh, sent);
+    tg_send_message(String(info));
 
     // prepsat index jen na neodeslane (odeslane uz jsou smazane)
     File out = SD_MMC.open("/photos/list.txt", FILE_WRITE);
