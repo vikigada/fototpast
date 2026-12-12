@@ -45,6 +45,7 @@ static void handleRoot(AsyncWebServerRequest *request) {
     }
     String rezim = fototpast_is_night() ? "NOC" : "DEN";
     String pauza = fototpast_is_paused() ? "ANO" : "NE";
+    String batt = String(fototpast_battery_voltage(), 2) + " V (" + String(fototpast_battery_percent()) + " %)";
 
     String h = "<!doctype html><html lang=cs><head><meta charset=utf-8>";
     h += "<meta name=viewport content='width=device-width,initial-scale=1'><title>Fototpast</title>";
@@ -53,13 +54,14 @@ static void handleRoot(AsyncWebServerRequest *request) {
     h += "border:1px solid #444;border-radius:9px;text-decoration:none;font-size:.95rem}button{cursor:pointer}";
     h += "#m{margin-top:12px;color:#9ad}</style></head><body>";
     h += "<h2>Fototpast</h2>";
-    h += "<p>Cas: <b>" + cas + "</b> (" + rezim + ")<br>Pauza oken: <b>" + pauza + "</b></p>";
+    h += "<p>Cas: <b>" + cas + "</b> (" + rezim + ")<br>Baterie: <b>" + batt + "</b><br>Pauza oken: <b>" + pauza + "</b></p>";
     h += "<button onclick=\"st()\">Nastavit cas</button>";
     h += "<button onclick=\"cap()\">Vyfotit (IR)</button>";
     h += "<button onclick=\"pa(7)\">Pauza 7 dni</button>";
     h += "<button onclick=\"pa(30)\">Pauza 30 dni</button>";
     h += "<button onclick=\"re()\">Obnovit okna</button><br>";
     h += "<a href=\"/files\">Fotky na SD</a>";
+    h += "<a href=\"/webserial\">Web serial</a>";
     h += "<button onclick=\"wo()\">Vypnout WiFi</button>";
     h += "<div id=\"m\"></div><script>";
     h += "const m=t=>document.getElementById('m').textContent=t;";

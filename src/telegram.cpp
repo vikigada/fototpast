@@ -6,6 +6,7 @@
 #include <vector>
 #include "telegram.h"
 #include "web_serial.h"
+#include "fototpast_cli.h"
 
 static Preferences tgPrefs;
 static bool loaded = false;
@@ -34,6 +35,45 @@ void tg_set(const char *token, const char *chat) {
     tgPrefs.putString("token", tgToken);
     tgPrefs.putString("chat", tgChat);
     Console.printf("TG: nastaveno (chat %s)\n", tgChat.c_str());
+}
+
+static bool tg_read_status(WiFiClientSecure &client) {
+    String status;
+    uint32_t start = millis();
+    while (millis() - start < 30000) {
+        if (client.available()) {
+            status = client.readStringUntil('\n');
+            break;
+        }
+        delay(10);
+    }
+    bool ok = status.indexOf(" 200") >= 0;
+    return ok;
+}
+
+static bool tg_send_message(const String &text) {
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(20);
+    if (!client.connect("api.telegram.org", 443)) {
+        return false;
+    }
+    String enc = text;
+    enc.replace(" ", "+");
+    enc.replace("\n", "%0A");
+    String body = "chat_id=" + tgChat + "&text=" + enc;
+
+    client.print(String("POST /bot") + tgToken + "/sendMessage HTTP/1.1\r\n");
+    client.print("Host: api.telegram.org\r\n");
+    client.print("Content-Type: application/x-www-form-urlencoded\r\n");
+    client.print("Content-Length: " + String(body.length()) + "\r\n");
+    client.print("Connection: close\r\n\r\n");
+    client.print(body);
+
+    bool ok = tg_read_status(client);
+    client.stop();
+    Console.printf("TG msg: %s\n", ok ? "OK" : "FAIL");
+    return ok;
 }
 
 static bool tg_send_photo(const String &path) {
@@ -78,18 +118,9 @@ static bool tg_send_photo(const String &path) {
     f.close();
     client.print(tail);
 
-    String status;
-    uint32_t start = millis();
-    while (millis() - start < 30000) {
-        if (client.available()) {
-            status = client.readStringUntil('\n');
-            break;
-        }
-        delay(10);
-    }
-    bool ok = status.indexOf(" 200") >= 0;
+    bool ok = tg_read_status(client);
     client.stop();
-    Console.printf("TG: %s -> %s\n", path.c_str(), ok ? "OK" : (status.length() ? status.c_str() : "timeout"));
+    Console.printf("TG: %s -> %s\n", path.c_str(), ok ? "OK" : "FAIL");
     return ok;
 }
 
@@ -120,18 +151,37 @@ int tg_send_pending() {
 
     int total = (int)paths.size();
     if (tgSent > total) tgSent = total;
+    int fresh = total - tgSent;
+
+    // ranni report s baterii
+    char info[128];
+    snprintf(info, sizeof(info), "Fototpast: baterie %.2f V (%d %%), novych fotek: %d",
+             (double)fototpast_battery_voltage(), fototpast_battery_percent(), fresh);
+    tg_send_message(String(info));
 
     int sent = 0;
-    for (int i = tgSent; i < total && sent < 30; i++) {
+    int i = tgSent;
+    for (; i < total && sent < 30; i++) {
         if (tg_send_photo(paths[i])) {
-            tgSent = i + 1;
-            tgPrefs.putInt("sent", tgSent);
+            SD_MMC.remove(paths[i]);   // po uspesnem odeslani smazat ze SD
             sent++;
         } else {
             break;
         }
         delay(200);
     }
-    Console.printf("TG: odeslano %d (celkem %d/%d)\n", sent, tgSent, total);
+
+    // prepsat index jen na neodeslane (odeslane uz jsou smazane)
+    File out = SD_MMC.open("/photos/list.txt", FILE_WRITE);
+    if (out) {
+        for (int k = i; k < total; k++) {
+            out.println(paths[k]);
+        }
+        out.close();
+    }
+    tgSent = 0;
+    tgPrefs.putInt("sent", 0);
+
+    Console.printf("TG: odeslano %d, zbyva %d\n", sent, total - i);
     return sent;
 }

@@ -23,6 +23,8 @@ bool fototpast_is_paused();
 time_t fototpast_now_epoch();
 bool fototpast_is_night();
 uint32_t fototpast_photo_counter();
+float fototpast_battery_voltage();
+int fototpast_battery_percent();
 
 // Synchronizace casu z NTP (po pripojeni WiFi)
 void fototpast_sync_ntp();

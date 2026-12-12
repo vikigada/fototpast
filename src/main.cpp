@@ -72,6 +72,10 @@
 #define LIGHT_ON_PERCENT     100   // 0-100, 100 = plny vykon
 #define LIGHT_WARMUP_MS      400   // nez se svetlo a expozice ustali
 
+// Baterie pres napetovy delic na GPIO3
+#define BATT_PIN             3
+#define BATT_RATIO           2.0f  // delic 1:1 (R1=R2) -> 2.0; uprav podle zapojeni
+
 // Casovy rezim (mistni cas)
 #define NIGHT_START_HOUR     20    // 20:00
 #define NIGHT_END_HOUR       7     // 07:00
@@ -271,6 +275,26 @@ bool fototpast_is_night() {
 
 uint32_t fototpast_photo_counter() {
   return rtcPhotoCounter;
+}
+
+float fototpast_battery_voltage() {
+  return (analogReadMilliVolts(BATT_PIN) * BATT_RATIO) / 1000.0f;
+}
+
+int fototpast_battery_percent() {
+  float v = fototpast_battery_voltage();
+  // 1S Li-ion krivka (3.30 V = 0 %, 4.20 V = 100 %)
+  static const float vs[] = {3.30f, 3.50f, 3.65f, 3.75f, 3.85f, 4.00f, 4.20f};
+  static const int ps[]   = {0,     10,    25,    40,    60,    80,    100};
+  if (v >= vs[6]) return 100;
+  if (v <= vs[0]) return 0;
+  for (int i = 1; i < 7; i++) {
+    if (v <= vs[i]) {
+      float t = (v - vs[i - 1]) / (vs[i] - vs[i - 1]);
+      return ps[i - 1] + (int)(t * (ps[i] - ps[i - 1]));
+    }
+  }
+  return 100;
 }
 
 // ============================ KAMERA ================================
@@ -971,6 +995,9 @@ void setup() {
 
   // 2) PIR vstup s pulldownem
   pinMode(PIR_PIN, INPUT_PULLDOWN);
+
+  // 2b) baterie pres delic
+  analogSetPinAttenuation(BATT_PIN, ADC_11db);
 
   // 3) brownout reset - deska ma napajeci spicky pri startu kamery
   esp_brownout_disable();
